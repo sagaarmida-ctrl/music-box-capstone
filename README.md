@@ -53,52 +53,58 @@ Never commit or share the real .env file. It is excluded from Git. The .env.exam
 
 ## Database and migrations
 
-The application uses Flask-SQLAlchemy for database management and Flask-Migrate for database migrations. Both extensions are initialized inside the application factory.
+The application uses Flask-SQLAlchemy, Flask-Migrate,
+and SQLite.
 
 ### Current database state
 
-The development configuration reads DATABASE_URL from the environment. If it is missing, the application falls back to sqlite:///dev.db, which places the SQLite database inside Flask's instance directory.
+The development database is located at `instance/dev.db`
+when using the default SQLite configuration.
 
-No database models or migrations have been created yet. Therefore, there are no migration scripts to apply at this stage.
+The User model is defined in `music_box/models.py`.
 
-### Running the current application skeleton
+| Field | Type | Constraints |
+|---|---|---|
+| id | Integer | Primary key |
+| email | String(254) | Unique, not null |
+| password_hash | String(255) | Not null |
+| created_at | DateTime | Not null, automatic timestamp |
 
-After completing the setup and environment configuration, start the development server:
+Initial migration: `470f6489d3ad`.
+
+### Apply existing migrations
+
+```bash
+python -m flask --app "music_box:create_app('development')" db upgrade
+```
+
+### Generate future migrations
+
+After changing a database model:
+
+```bash
+python -m flask --app "music_box:create_app('development')" db migrate -m "Describe database changes"
+```
+
+Review the generated migration before applying it.
+
+### Verify the SQLite schema
+
+```bash
+sqlite3 -readonly instance/dev.db ".schema users"
+```
+
+### Run the development server
 
 ```bash
 python -m flask --app "music_box:create_app('development')" run --port 5005
 ```
 
-The server runs locally at http://127.0.0.1:5005.
+Health check endpoint:
 
-The application currently has no API endpoints registered, so visiting the root URL returns 404. This is expected at the skeleton stage.
-
-### Future migration workflow
-
-Once database models are implemented, configure the application factory:
-
-```bash
-export FLASK_APP="music_box:create_app('development')"
+```text
+GET http://127.0.0.1:5005/health
 ```
 
-Initialize the migrations directory once:
-
-```bash
-python -m flask db init
-```
-
-Generate a migration when database models change:
-
-```bash
-python -m flask db migrate -m "Describe database changes"
-```
-
-Review and apply the generated migration:
-
-```bash
-python -m flask db upgrade
-```
-
-These migration commands are future development steps and are not required to run the current skeleton.
-
-Once migrations are created and committed, new developers will only need to apply the existing migrations using flask db upgrade.
+Registration, login, and JWT authentication are planned
+for subsequent lessons.
