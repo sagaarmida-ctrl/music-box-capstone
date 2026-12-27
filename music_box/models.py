@@ -25,3 +25,10 @@ class User(db.Model):
         server_default=db.func.now(),
         nullable=False
     )
+
+    role = db.Column(
+        db.String(20),
+        nullable=False,
+        default="user",
+        server_default="user"
+    )

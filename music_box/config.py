@@ -4,7 +4,7 @@ import os
 class BaseConfig:
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     JWT_SECRET = os.getenv("JWT_SECRET")
-
+    JWT_LIFETIME_MINUTES = 60
 
 class DevelopmentConfig(BaseConfig):
     DEBUG = True
