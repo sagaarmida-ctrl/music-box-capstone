@@ -1,6 +1,5 @@
 from .extensions import db
 
-
 class User(db.Model):
     __tablename__ = "users"
 
@@ -33,6 +32,7 @@ class User(db.Model):
         server_default="user"
     )
 
+    songs = db.relationship("Song", back_populates="user")
 
 class Song(db.Model):
     __tablename__ = "songs"
@@ -79,3 +79,5 @@ class Song(db.Model):
         default="draft",
         server_default="draft"
     )
+
+    user = db.relationship("User", back_populates="songs")
