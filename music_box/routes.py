@@ -10,7 +10,7 @@ from werkzeug.security import (
 )
 
 from .extensions import db
-from .models import User
+from .models import User, Song
 from .auth import require_auth
 
 
@@ -502,5 +502,163 @@ def admin_health():
         return _error(
             "INTERNAL_ERROR",
             "Unable to verify admin access",
+            500
+        )
+
+# Create Song Endpoint
+@bp.post("/songs")
+@require_auth
+def create_song():
+
+    # 1. Parse JSON
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return _error(
+            "VALIDATION_ERROR",
+            "Invalid JSON body",
+            400
+        )
+
+    # 2. Validate required fields
+    for field, max_length in (
+        ("title", 200),
+        ("artist", 150)
+    ):
+        value = data.get(field)
+
+        if (
+            not isinstance(value, str)
+            or not value.strip()
+            or len(value.strip()) > max_length
+        ):
+            return _error(
+                "VALIDATION_ERROR",
+                f"Invalid {field}",
+                400
+            )
+
+    # Validate optional fields
+    for field, max_length in (
+        ("lyrics", None),
+        ("genre", 100),
+        ("language", 100)
+    ):
+        value = data.get(field)
+
+        if value is not None:
+            if not isinstance(value, str):
+                return _error(
+                    "VALIDATION_ERROR",
+                    f"{field} must be a string",
+                    400
+                )
+
+            if max_length is not None and len(value) > max_length:
+                return _error(
+                    "VALIDATION_ERROR",
+                    f"{field} is too long",
+                    400
+                )
+
+    release_status = data.get("release_status", "draft")
+
+    if release_status not in (
+        "draft",
+        "completed",
+        "released"
+    ):
+        return _error(
+            "VALIDATION_ERROR",
+            "Invalid release_status",
+            400
+        )
+
+    try:
+
+        # 3. Identify authenticated owner
+        user = db.session.get(
+            User, g.current_user_id
+        )
+
+        if user is None:
+            return _error(
+                "NOT_FOUND",
+                "User not found",
+                404
+            )
+
+        # 4. Create and save song
+        song = Song(
+            user_id=user.id,
+            title=data["title"].strip(),
+            artist=data["artist"].strip(),
+            lyrics=data.get("lyrics"),
+            genre=data.get("genre"),
+            language=data.get("language"),
+            release_status=release_status
+        )
+
+        db.session.add(song)
+        db.session.commit()
+
+        # 5. Return created song
+        return jsonify(
+            id=song.id,
+            user_id=song.user_id,
+            title=song.title,
+            artist=song.artist,
+            lyrics=song.lyrics,
+            genre=song.genre,
+            language=song.language,
+            release_status=song.release_status
+        ), 201
+
+    except SQLAlchemyError:
+        db.session.rollback()
+
+        return _error(
+            "INTERNAL_ERROR",
+            "Unable to create song",
+            500
+        )
+   # List Own Songs Endpoint
+@bp.get("/songs")
+@require_auth
+def list_songs():
+
+    try:
+
+        # 1. Query only the authenticated user's songs
+        songs = db.session.scalars(
+            db.select(Song)
+            .where(Song.user_id == g.current_user_id)
+            .order_by(Song.id)
+        ).all()
+
+        # 2. Convert songs to JSON-compatible objects
+        response = [
+            {
+                "id": song.id,
+                "user_id": song.user_id,
+                "title": song.title,
+                "artist": song.artist,
+                "lyrics": song.lyrics,
+                "genre": song.genre,
+                "language": song.language,
+                "release_status": song.release_status
+            }
+            for song in songs
+        ]
+
+        # 3. Return the list
+        return jsonify(response), 200
+
+    except SQLAlchemyError:
+        db.session.rollback()
+
+        return _error(
+            "INTERNAL_ERROR",
+            "Unable to retrieve songs",
             500
         )
