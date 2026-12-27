@@ -32,3 +32,50 @@ class User(db.Model):
         default="user",
         server_default="user"
     )
+
+
+class Song(db.Model):
+    __tablename__ = "songs"
+
+    id = db.Column(
+        db.Integer,
+        primary_key=True
+    )
+
+    user_id = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id"),
+        nullable=False
+    )
+
+    title = db.Column(
+        db.String(200),
+        nullable=False
+    )
+
+    artist = db.Column(
+        db.String(150),
+        nullable=False
+    )
+
+    lyrics = db.Column(
+        db.Text,
+        nullable=True
+    )
+
+    genre = db.Column(
+        db.String(100),
+        nullable=True
+    )
+
+    language = db.Column(
+        db.String(100),
+        nullable=True
+    )
+
+    release_status = db.Column(
+        db.String(20),
+        nullable=False,
+        default="draft",
+        server_default="draft"
+    )
