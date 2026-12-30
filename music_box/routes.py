@@ -11,21 +11,13 @@ from werkzeug.security import (
 
 from .extensions import db
 from .models import User, Song
+from .api_common import bp, _error
 from .auth import require_auth
-
-
-# Main Blueprint
-bp = Blueprint("main", __name__)
 
 # Health Check
 @bp.get("/health")
 def health():
     return jsonify(status="ok"), 200
-
-# Error Response Helper
-def _error(code, message, status):
-    return jsonify(code=code, message=message), status
-
 
 # Duplicate Email Helper
 def _email_exists(email):
@@ -200,96 +192,6 @@ def register():
     # 7. Return public user fields only
     return jsonify(response), 201
 
-    # Login Endpoint
-@bp.post("/login")
-def login():
-
-    # 1. Parse JSON
-    data = request.get_json(silent=True)
-
-    if not isinstance(data, dict):
-        return _error(
-            "VALIDATION_ERROR",
-            "Invalid JSON body",
-            400
-        )
-
-    # 2. Validate credentials
-    email = data.get("email")
-    password = data.get("password")
-
-    if not isinstance(email, str) or not email.strip():
-        return _error(
-            "VALIDATION_ERROR",
-            "Email is required and must be a non-empty string",
-            400
-        )
-
-    if not isinstance(password, str) or not password.strip():
-        return _error(
-            "VALIDATION_ERROR",
-            "Password is required and must be a non-empty string",
-            400
-        )
-
-    # 3. Normalize email
-    email = email.strip().lower()
-
-    try:
-
-        # 4. Find user
-        user = db.session.scalar(
-            db.select(User).where(User.email == email)
-        )
-
-        # 5. Verify credentials
-        if user is None or not check_password_hash(
-            user.password_hash, password
-        ):
-            return _error(
-                "INVALID_CREDENTIALS",
-                "Invalid email or password",
-                401
-            )
-
-    except SQLAlchemyError:
-        db.session.rollback()
-
-        return _error(
-            "INTERNAL_ERROR",
-            "Unable to log in",
-            500
-        )
-
-        # 6. Read JWT configuration
-    secret = current_app.config["JWT_SECRET"]
-
-    lifetime_minutes = current_app.config[
-        "JWT_LIFETIME_MINUTES"
-    ]
-
-    # 7. Calculate UTC timestamps
-    now = datetime.now(timezone.utc)
-
-    exp = now + timedelta(minutes=lifetime_minutes)
-
-    # 8. Build JWT payload
-    payload = {
-        "sub": str(user.id),
-        "role": "user",
-        "iat": now,
-        "exp": exp
-    }
-
-    # 9. Encode and sign the JWT
-    token = jwt.encode(
-        payload,
-        secret,
-        algorithm="HS256"
-    )
-
-    # 10. Return access token
-    return jsonify(access_token=token), 200
 
     # Protected User Endpoint
 @bp.get("/me")
@@ -627,16 +529,53 @@ def create_song():
 @require_auth
 def list_songs():
 
+    # 1. Read pagination parameters
+    try:
+        page = int(request.args.get("page", "1"))
+        per_page = int(request.args.get("per_page", "20"))
+
+    except ValueError:
+        return _error(
+            "VALIDATION_ERROR",
+            "page and per_page must be integers",
+            400
+        )
+
+    # 2. Validate pagination
+    if page < 1 or per_page < 1 or per_page > 50:
+        return _error(
+            "VALIDATION_ERROR",
+            "page must be at least 1 and per_page must be between 1 and 50",
+            400
+        )
+
+    # 3. Calculate offset
+    offset = (page - 1) * per_page
+
     try:
 
-        # 1. Query only the authenticated user's songs
-        songs = db.session.scalars(
-            db.select(Song)
+        # 4. Count only the authenticated user's songs
+        total = db.session.scalar(
+            db.select(db.func.count(Song.id))
             .where(Song.user_id == g.current_user_id)
-            .order_by(Song.id)
-        ).all()
+        )
 
-        # 2. Convert songs to JSON-compatible objects
+        # 5. Calculate total pages
+        pages = (total + per_page - 1) // per_page
+
+        # 6. Retrieve the requested page
+        if offset >= total:
+            songs = []
+        else:
+            songs = db.session.scalars(
+                db.select(Song)
+                .where(Song.user_id == g.current_user_id)
+                .order_by(Song.id)
+                .offset(offset)
+                .limit(per_page)
+            ).all()
+
+        # 7. Convert songs to JSON-compatible objects
         response = [
             {
                 "id": song.id,
@@ -651,8 +590,14 @@ def list_songs():
             for song in songs
         ]
 
-        # 3. Return the list
-        return jsonify(response), 200
+        # 8. Return songs and pagination metadata
+        return jsonify(
+            songs=response,
+            page=page,
+            per_page=per_page,
+            total=total,
+            pages=pages
+        ), 200
 
     except SQLAlchemyError:
         db.session.rollback()
@@ -660,5 +605,202 @@ def list_songs():
         return _error(
             "INTERNAL_ERROR",
             "Unable to retrieve songs",
+            500
+        )
+
+# Read Song by ID Endpoint
+@bp.get("/songs/<int:song_id>")
+@require_auth
+def get_song(song_id):
+
+    try:
+
+        # 1. Find song by ID and owner
+        song = db.session.scalar(
+            db.select(Song).where(
+                Song.id == song_id,
+                Song.user_id == g.current_user_id
+            )
+        )
+        # 2. Handle missing song
+        if song is None:
+            return _error(
+                "NOT_FOUND",
+                "Song not found",
+                404
+            )
+
+        # 3. Return song as JSON
+        return jsonify(
+            id=song.id,
+            user_id=song.user_id,
+            title=song.title,
+            artist=song.artist,
+            lyrics=song.lyrics,
+            genre=song.genre,
+            language=song.language,
+            release_status=song.release_status
+        ), 200
+
+    except SQLAlchemyError:
+        db.session.rollback()
+
+        return _error(
+            "INTERNAL_ERROR",
+            "Unable to retrieve song",
+            500
+        )
+
+    # Update Song Endpoint
+@bp.patch("/songs/<int:song_id>")
+@require_auth
+def update_song(song_id):
+
+    try:
+
+        # 1. Find the song
+        song = db.session.scalar(db.select(Song).where(Song.id == song_id, Song.user_id == g.current_user_id))
+
+        if song is None:
+            return _error(
+                "NOT_FOUND",
+                "Song not found",
+                404
+            )
+
+        # 2. Parse JSON
+        data = request.get_json(silent=True)
+
+        if not isinstance(data, dict) or not data:
+            return _error(
+                "VALIDATION_ERROR",
+                "Invalid or empty JSON body",
+                400
+            )
+
+        # 3. Editable fields
+        allowed_fields = {
+            "title",
+            "artist",
+            "lyrics",
+            "genre",
+            "language",
+            "release_status"
+        }
+
+        if set(data) - allowed_fields:
+            return _error(
+                "VALIDATION_ERROR",
+                "Unexpected fields in request",
+                400
+            )
+
+        # 4. Validate updates
+        updates = {}
+
+        for field, value in data.items():
+
+            if field in ("title", "artist"):
+
+                max_length = 200 if field == "title" else 150
+
+                if (
+                    not isinstance(value, str)
+                    or not value.strip()
+                    or len(value.strip()) > max_length
+                ):
+                    return _error(
+                        "VALIDATION_ERROR",
+                        f"Invalid {field}",
+                        400
+                    )
+
+                value = value.strip()
+
+            elif field == "release_status":
+
+                if value not in ("draft", "completed", "released"):
+                    return _error(
+                        "VALIDATION_ERROR",
+                        "Invalid release_status",
+                        400
+                    )
+
+            elif value is not None:
+
+                if not isinstance(value, str):
+                    return _error(
+                        "VALIDATION_ERROR",
+                        f"{field} must be a string",
+                        400
+                    )
+
+                if field in ("genre", "language") and len(value) > 100:
+                    return _error(
+                        "VALIDATION_ERROR",
+                        f"{field} is too long",
+                        400
+                    )
+
+            updates[field] = value
+
+        # 5. Apply validated changes
+        for field, value in updates.items():
+            setattr(song, field, value)
+
+        # 6. Save changes
+        db.session.commit()
+
+        # 7. Return updated Song
+        return jsonify(
+            id=song.id,
+            user_id=song.user_id,
+            title=song.title,
+            artist=song.artist,
+            lyrics=song.lyrics,
+            genre=song.genre,
+            language=song.language,
+            release_status=song.release_status
+        ), 200
+
+    except SQLAlchemyError:
+        db.session.rollback()
+
+        return _error(
+            "INTERNAL_ERROR",
+            "Unable to update song",
+            500
+        )
+
+    # Delete Song Endpoint
+@bp.delete("/songs/<int:song_id>")
+@require_auth
+def delete_song(song_id):
+
+    try:
+
+        # 1. Find the song
+        song = db.session.scalar(db.select(Song).where(Song.id == song_id, Song.user_id == g.current_user_id))
+
+        if song is None:
+            return _error(
+                "NOT_FOUND",
+                "Song not found",
+                404
+            )
+
+        # 2. Delete the song
+        db.session.delete(song)
+        db.session.commit()
+
+        # 3. Return no content
+        return "", 204
+
+    except SQLAlchemyError:
+        db.session.rollback()
+
+        return _error(
+            "INTERNAL_ERROR",
+            "Unable to delete song",
             500
         )
