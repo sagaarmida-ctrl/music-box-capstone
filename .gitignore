@@ -5,3 +5,7 @@ __pycache__/
 instance/
 *.db
 .DS_Store
+
+.env.docker
+
+.env.compose

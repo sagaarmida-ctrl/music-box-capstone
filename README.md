@@ -108,3 +108,90 @@ GET http://127.0.0.1:5005/health
 
 Registration, login, and JWT authentication are planned
 for subsequent lessons.
+## Running Music Box API with Docker Compose and PostgreSQL
+
+### Prerequisites
+
+- Docker and Docker Compose installed.
+- Git and curl.
+- A private .env.compose file created at the project root.
+
+Required environment variables:
+
+```env
+POSTGRES_DB=musicbox_db
+POSTGRES_USER=musicbox_user
+POSTGRES_PASSWORD=REPLACE_WITH_RANDOM_HEX_PASSWORD
+DATABASE_URL=postgresql+psycopg://musicbox_user:REPLACE_WITH_RANDOM_HEX_PASSWORD@db:5432/musicbox_db
+JWT_SECRET=REPLACE_WITH_RANDOM_JWT_SECRET
+```
+
+Replace the placeholders with secure random values.
+Use the same URL-safe database password in both locations.
+The hostname db refers to the PostgreSQL service.
+
+### Start the Stack
+
+```bash
+docker compose --env-file .env.compose config --quiet
+docker compose --env-file .env.compose up --build -d
+docker compose --env-file .env.compose ps
+```
+
+### Run Database Migrations
+
+```bash
+docker compose --env-file .env.compose exec web flask --app music_box:create_app db upgrade
+```
+
+### Verify the API
+
+```bash
+curl -i http://127.0.0.1:8000/health
+```
+
+Expected: HTTP 200 OK with {"status": "ok"}.
+
+Core API workflow:
+
+1. Register a user using POST /register.
+2. Obtain a JWT using POST /login.
+3. Create a song using POST /songs with Bearer authentication.
+4. Retrieve the original song using GET /songs/<id>.
+
+### Test Data Persistence
+
+Create a song and record its ID.
+
+```bash
+docker compose --env-file .env.compose down
+docker compose --env-file .env.compose up --build -d
+```
+
+Log in again and retrieve the original song.
+The named volume musicbox_data preserves PostgreSQL data
+when containers are recreated.
+
+WARNING: Do not use docker compose down -v unless you
+intentionally want to delete the database volume.
+
+### Security
+
+- Never commit real database passwords or JWT secrets.
+- .env.compose is excluded from Git and the Docker build context.
+- Credentials are supplied at runtime.
+- PostgreSQL uses the internal Compose network.
+- The API is available at http://127.0.0.1:8000.
+- Local SQLite configuration remains available separately.
+
+### Verification Results
+
+- [x] Docker Compose configuration validated.
+- [x] PostgreSQL 16 healthy.
+- [x] Gunicorn and Flask running.
+- [x] PostgreSQL migrations successful.
+- [x] Health endpoint returned 200 OK.
+- [x] JWT authentication successful.
+- [x] Song creation returned 201 Created.
+- [x] Song retrieval after container recreation returned 200 OK.
+- [x] Named volume persistence verified.
